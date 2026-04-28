@@ -1,0 +1,254 @@
+# COVID-19 Data Visualization Dashboard
+
+A decoupled full-stack application: **FastAPI** backend serving cleaned data as JSON → **React (Vite)** frontend rendering interactive visualizations with Recharts and D3.js.
+
+---
+
+## User Review Required
+
+> [!IMPORTANT]
+> **Data Source**: We will use the **Our World in Data (OWID)** COVID-19 dataset (`owid-covid-data.csv`). This dataset is no longer being actively updated (stopped mid-2024), but it contains excellent historical data perfect for this project. The CSV will be downloaded once and bundled with the backend.
+
+> [!IMPORTANT]
+> **Tech Stack Confirmation**:
+> - **Backend**: Python + FastAPI (serves cleaned data as JSON REST API)
+> - **Frontend**: React (Vite) + Recharts (charts) + D3.js (choropleth map)
+> - **Styling**: Vanilla CSS with a premium dark-mode design system
+
+> [!WARNING]
+> **GeoJSON Matching**: The choropleth map requires matching OWID's `iso_code` (ISO Alpha-3) to GeoJSON feature properties. We'll use the `countries-110m` TopoJSON from the community — lightweight and well-matched.
+
+---
+
+## Open Questions
+
+1. **Deployment target**: Is this being submitted as a local-only project (run `npm run dev` + `uvicorn`), or does it need to be deployed somewhere (Vercel, etc.)?
+2. **Specific countries/regions to highlight**: Should we default to top-20 countries by total cases, or show all countries?
+3. **Date range**: Show all available data (~Jan 2020 – mid 2024), or focus on a specific wave?
+
+---
+
+## Architecture Overview
+
+```mermaid
+graph LR
+    A["OWID CSV<br/>(bundled)"] --> B["FastAPI Backend<br/>:8000"]
+    B -->|JSON REST API| C["React Frontend<br/>:5173"]
+    C --> D["Recharts<br/>(Line, Bar, Box, Histogram)"]
+    C --> E["D3.js<br/>(Choropleth Map)"]
+    C --> F["Date Picker &<br/>Country Selector"]
+```
+
+---
+
+## Project Structure
+
+```
+DV_Project/
+├── backend/
+│   ├── main.py                  # FastAPI app, CORS, route registration
+│   ├── data/
+│   │   └── owid-covid-data.csv  # Downloaded dataset
+│   ├── services/
+│   │   └── data_service.py      # Data loading, cleaning, aggregation
+│   ├── routes/
+│   │   ├── trends.py            # /api/trends — time-series + rolling avg
+│   │   ├── distributions.py     # /api/distributions — histogram & box plot data
+│   │   ├── geo.py               # /api/geo — per-capita cases by country
+│   │   └── confidence.py        # /api/confidence — mean ± 95% CI
+│   └── requirements.txt
+│
+├── frontend/
+│   ├── index.html
+│   ├── src/
+│   │   ├── main.jsx
+│   │   ├── App.jsx
+│   │   ├── index.css            # Design system (dark theme, tokens)
+│   │   ├── api/
+│   │   │   └── client.js        # Axios/fetch wrapper
+│   │   ├── components/
+│   │   │   ├── Header.jsx
+│   │   │   ├── Sidebar.jsx      # Country picker, date range picker
+│   │   │   ├── TrendChart.jsx   # Line chart (raw + 7-day MA)
+│   │   │   ├── HistogramChart.jsx
+│   │   │   ├── BoxPlotChart.jsx
+│   │   │   ├── ChoroplethMap.jsx # D3 + TopoJSON world map
+│   │   │   ├── ConfidenceBand.jsx
+│   │   │   ├── StatCard.jsx     # KPI summary cards
+│   │   │   └── LoadingSpinner.jsx
+│   │   ├── hooks/
+│   │   │   └── useCovidData.js  # Custom hook for data fetching
+│   │   └── utils/
+│   │       └── formatters.js    # Number/date formatting helpers
+│   ├── public/
+│   │   └── world-110m.json      # TopoJSON world boundaries
+│   ├── package.json
+│   └── vite.config.js
+│
+└── README.md
+```
+
+---
+
+## Proposed Changes
+
+### Component 1: Backend (FastAPI)
+
+#### [NEW] [requirements.txt](file:///c:/Users/kumar/OneDrive/Desktop/DV_Project/backend/requirements.txt)
+- `fastapi`, `uvicorn[standard]`, `pandas`, `numpy`, `scipy`
+
+#### [NEW] [main.py](file:///c:/Users/kumar/OneDrive/Desktop/DV_Project/backend/main.py)
+- FastAPI app with CORS middleware (allow origin `http://localhost:5173`)
+- Register route blueprints from `/routes`
+- Startup event: load and clean CSV into a global DataFrame
+
+#### [NEW] [data_service.py](file:///c:/Users/kumar/OneDrive/Desktop/DV_Project/backend/services/data_service.py)
+- **Load**: Read `owid-covid-data.csv` with pandas
+- **Clean**: Drop aggregate rows (continent-level like "World", "Asia"), parse dates, fill NaN with 0 for numeric cols, drop rows without `iso_code`
+- **Derived columns**: `new_cases_per_100k`, `new_deaths_per_100k`, `cases_7day_avg` (rolling window)
+- Expose utility functions for filtering by country, date range, continent
+
+#### [NEW] [trends.py](file:///c:/Users/kumar/OneDrive/Desktop/DV_Project/backend/routes/trends.py)
+**`GET /api/trends?country=IND&start=2020-03-01&end=2023-12-31`**
+Returns:
+```json
+{
+  "country": "India",
+  "data": [
+    { "date": "2020-03-01", "new_cases": 5, "rolling_avg": 3.14 },
+    ...
+  ]
+}
+```
+- Calculates 7-day rolling average server-side
+
+#### [NEW] [distributions.py](file:///c:/Users/kumar/OneDrive/Desktop/DV_Project/backend/routes/distributions.py)
+**`GET /api/distributions/histogram?metric=mortality_rate&bins=30`**
+Returns bin edges and counts for histogram rendering.
+
+**`GET /api/distributions/boxplot?metric=total_cases_per_million&group_by=continent`**
+Returns Q1, median, Q3, whiskers, outliers per group — ready for the frontend to render.
+
+#### [NEW] [geo.py](file:///c:/Users/kumar/OneDrive/Desktop/DV_Project/backend/routes/geo.py)
+**`GET /api/geo?date=2021-09-15`**
+Returns per-country aggregated data (latest snapshot or specific date):
+```json
+[
+  { "iso_code": "IND", "country": "India", "total_cases_per_100k": 2345.6, "total_deaths_per_100k": 34.5 },
+  ...
+]
+```
+
+#### [NEW] [confidence.py](file:///c:/Users/kumar/OneDrive/Desktop/DV_Project/backend/routes/confidence.py)
+**`GET /api/confidence?continent=Asia&metric=new_cases_per_million`**
+Returns daily mean ± 95% CI across countries in that continent:
+```json
+{
+  "continent": "Asia",
+  "data": [
+    { "date": "2021-01-01", "mean": 45.2, "ci_lower": 32.1, "ci_upper": 58.3 },
+    ...
+  ]
+}
+```
+Uses `scipy.stats.sem` for standard error and `t.interval` for 95% CI.
+
+---
+
+### Component 2: Frontend — Design System
+
+#### [NEW] [index.css](file:///c:/Users/kumar/OneDrive/Desktop/DV_Project/frontend/src/index.css)
+Premium dark-mode design system:
+- **Colors**: Deep navy background (`#0a0e27`), accent gradients (cyan `#00d4ff` → purple `#7b2ff7`), muted card surfaces with glassmorphism
+- **Typography**: Google Font "Inter" (400, 500, 600, 700)
+- **Cards**: Frosted-glass panels (`backdrop-filter: blur(12px)`, subtle border, soft shadow)
+- **Animations**: Fade-in on mount, smooth hover lifts, pulse on loading
+- **Responsive**: CSS Grid layout that collapses from 2-column to 1-column on mobile
+
+---
+
+### Component 3: Frontend — Core App
+
+#### [NEW] [App.jsx](file:///c:/Users/kumar/OneDrive/Desktop/DV_Project/frontend/src/App.jsx)
+- Top-level layout: Header + Sidebar (filters) + Main grid of visualization cards
+- State management: `useState` for `selectedCountry`, `dateRange`, `selectedContinent`
+- Pass filter state down to each chart component
+
+#### [NEW] [Header.jsx](file:///c:/Users/kumar/OneDrive/Desktop/DV_Project/frontend/src/components/Header.jsx)
+- Dashboard title with gradient text
+- KPI summary row: Total Cases, Total Deaths, Recovery Rate (from `/api/geo` latest)
+
+#### [NEW] [Sidebar.jsx](file:///c:/Users/kumar/OneDrive/Desktop/DV_Project/frontend/src/components/Sidebar.jsx)
+- Country dropdown (searchable `<select>` or custom component)
+- Date range inputs (`<input type="date">`)
+- Continent filter radio buttons
+- All wired to lift state up to `App.jsx`
+
+#### [NEW] [StatCard.jsx](file:///c:/Users/kumar/OneDrive/Desktop/DV_Project/frontend/src/components/StatCard.jsx)
+- Animated counter for KPI values
+- Icon + label + value + percentage change indicator
+
+---
+
+### Component 4: Frontend — Visualizations
+
+#### [NEW] [TrendChart.jsx](file:///c:/Users/kumar/OneDrive/Desktop/DV_Project/frontend/src/components/TrendChart.jsx)
+- **Recharts `<LineChart>`** with two `<Line>` series:
+  1. Raw daily cases — faded, `strokeOpacity: 0.3`
+  2. 7-day rolling average — bold, gradient stroke
+- Responsive container, tooltip on hover, brush for date zoom
+- Animated entry
+
+#### [NEW] [HistogramChart.jsx](file:///c:/Users/kumar/OneDrive/Desktop/DV_Project/frontend/src/components/HistogramChart.jsx)
+- **Recharts `<BarChart>`** rendering histogram bins from API
+- Gradient fill bars, hover tooltip showing bin range and count
+- Metric selector dropdown (mortality rate, cases per million, etc.)
+
+#### [NEW] [BoxPlotChart.jsx](file:///c:/Users/kumar/OneDrive/Desktop/DV_Project/frontend/src/components/BoxPlotChart.jsx)
+- Custom SVG component (Recharts doesn't have a native box plot)
+- Renders: box (Q1→Q3), median line, whiskers, outlier dots
+- Grouped by continent with color coding
+
+#### [NEW] [ChoroplethMap.jsx](file:///c:/Users/kumar/OneDrive/Desktop/DV_Project/frontend/src/components/ChoroplethMap.jsx)
+- **D3.js** renders SVG paths from TopoJSON (`world-110m.json`)
+- Color scale: sequential blue→red (`d3.scaleSequential` + `d3.interpolateYlOrRd`)
+- Tooltip on hover showing country name + cases per 100k
+- Legend bar at bottom
+- Metric: `total_cases_per_100k` (not raw totals — avoids the "population map" trap)
+
+#### [NEW] [ConfidenceBand.jsx](file:///c:/Users/kumar/OneDrive/Desktop/DV_Project/frontend/src/components/ConfidenceBand.jsx)
+- **Recharts `<AreaChart>`** with:
+  - Solid line for mean
+  - Transparent `<Area>` fill between `ci_lower` and `ci_upper`
+- Continent selector to switch views
+
+---
+
+### Component 5: Frontend — Data Layer
+
+#### [NEW] [client.js](file:///c:/Users/kumar/OneDrive/Desktop/DV_Project/frontend/src/api/client.js)
+- Axios instance with `baseURL: 'http://localhost:8000/api'`
+- Functions: `fetchTrends()`, `fetchDistributions()`, `fetchGeoData()`, `fetchConfidence()`
+
+#### [NEW] [useCovidData.js](file:///c:/Users/kumar/OneDrive/Desktop/DV_Project/frontend/src/hooks/useCovidData.js)
+- Custom React hook wrapping fetch + loading + error state
+- Auto-refetch on filter change
+
+---
+
+## Verification Plan
+
+### Automated Tests
+1. **Backend**: Start FastAPI server, hit each endpoint with `curl` / browser, verify JSON shape
+2. **Frontend**: `npm run dev` → visually inspect all 5 visualization types
+3. **Integration**: Verify data flows end-to-end — change country in sidebar → all charts update
+
+### Manual Verification
+1. **Trend Chart**: Compare India's curve against known COVID waves (Apr 2021 Delta wave spike)
+2. **Choropleth**: Verify small countries with high per-capita rates (e.g., Andorra, San Marino) stand out, not just large-population countries
+3. **Box Plot**: Confirm outliers are correctly flagged beyond 1.5×IQR fences
+4. **Confidence Band**: Verify bands narrow when more countries have similar rates and widen with high variance
+5. **Responsiveness**: Resize browser to mobile width, confirm layout collapses gracefully
+
+### Browser Recording
+- Record a full walkthrough of the dashboard interaction (filter changes, hover tooltips, map interaction)
